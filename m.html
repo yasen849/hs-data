@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src https://api.github.com">
+<title>لوحة الإدارة</title>
+<style>
+body{margin:0;background:#f1f5f9;color:#1e293b;font-family:Tahoma,Arial,sans-serif;font-size:14px}
+main{max-width:520px;margin:auto;padding:10px 10px 90px}
+h1{font-size:18px;color:#31578f;text-align:center;margin:8px 0}
+section{background:#fff;border-radius:14px;padding:12px;margin-bottom:10px}
+h2{font-size:15px;margin:0 0 8px}
+label{display:block;font-size:12px;color:#64748b;margin:8px 0 3px}
+input,select{width:100%;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:10px;padding:10px;font:inherit;background:#fff}
+button{font:inherit;border:0;border-radius:10px;padding:10px 14px;background:#e2e8f0;color:#1e293b}
+button.p{background:#31578f;color:#fff;font-weight:700}
+button.d{background:#fef2f2;color:#b91c1c}
+.full{width:100%;margin-top:10px}
+.row{display:flex;gap:8px;align-items:center;justify-content:space-between;border-bottom:1px solid #eef2f7;padding:8px 0}
+.row div{flex:1;min-width:0;overflow-wrap:anywhere;line-height:1.6}
+.row small{display:block;color:#64748b}
+.row button{padding:7px 10px;font-size:12px}
+#bar{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid #e2e8f0;padding:10px}
+#msg{min-height:20px;text-align:center;font-size:13px;color:#b45309;margin:6px 0}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>لوحة الإدارة</h1>
+<div id="msg" role="status"></div>
+
+<section id="setup" hidden>
+ <h2>الإعداد لأول مرة</h2>
+ <label for="tok">مفتاح الرفع من GitHub</label><input id="tok" type="password" autocomplete="off" dir="ltr">
+ <label for="key">مفتاح التشفير</label><input id="key" type="password" autocomplete="off" dir="ltr">
+ <label for="pin1">رمز قفل جديد (6 أرقام أو أكثر)</label><input id="pin1" type="password" inputmode="numeric">
+ <button class="p full" id="save">حفظ</button>
+</section>
+
+<section id="lock" hidden>
+ <label for="pin">رمز القفل</label><input id="pin" type="password" inputmode="numeric">
+ <button class="p full" id="unlock">دخول</button>
+ <button class="full" id="reset">نسيت الرمز (إعادة الإعداد)</button>
+</section>
+
+<div id="app" hidden>
+ <section>
+  <h2 id="formTitle">إضافة عامل</h2>
+  <label for="name">الاسم</label><input id="name" maxlength="40">
+  <label for="job">المهنة</label><select id="job"><option value="wayt">وايت</option><option value="plumb">سباكة</option><option value="elec">كهربائي</option><option value="gyps">جبس</option></select>
+  <label for="city">المدينة</label><select id="city"></select>
+  <label for="area">الحي (اختياري)</label><input id="area" maxlength="40">
+  <label for="desc">العمل / نبذة</label><input id="desc" maxlength="90">
+  <label for="phone">رقم التواصل</label><input id="phone" type="tel" dir="ltr" maxlength="18">
+  <button class="p full" id="add">إضافة</button>
+  <button class="full" id="cancel" hidden>إلغاء التعديل</button>
+ </section>
+ <section><h2 id="count">العمال</h2><input id="find" type="search" placeholder="بحث بالاسم أو الرقم"><div id="list"></div></section>
+ <section><h2>المدن</h2><div id="cities"></div>
+  <label for="newCity">مدينة جديدة</label><input id="newCity" maxlength="30"><button class="full" id="addCity">إضافة المدينة</button></section>
+</div>
+</main>
+<div id="bar" hidden><button class="p" id="publish" style="width:100%">نشر للمستخدمين</button></div>
+<script>
+(function(){
+'use strict';
+var API='https://api.github.com/repos/yasen849/hs-data/contents/d.bin';
+var JOB={wayt:'وايت',plumb:'سباكة',elec:'كهربائي',gyps:'جبس'};
+var $=function(id){return document.getElementById(id)};
+var secret=null,data=null,sha=null,dirty=false,editing=-1;
+var enc=new TextEncoder(),dec=new TextDecoder();
+function msg(t){$('msg').textContent=t||''}
+function b64(u){var s='';u=new Uint8Array(u);for(var i=0;i<u.length;i++)s+=String.fromCharCode(u[i]);return btoa(s)}
+function un(s){return Uint8Array.from(atob(s.replace(/\s/g,'')),function(c){return c.charCodeAt(0)})}
+function store(k,v){try{if(v===undefined)return localStorage.getItem(k);if(v===null)localStorage.removeItem(k);else localStorage.setItem(k,v)}catch(e){return null}}
+function show(id){['setup','lock','app'].forEach(function(x){$(x).hidden=x!==id});$('bar').hidden=id!=='app'}
+
+function pinKey(pin,salt){
+  return crypto.subtle.importKey('raw',enc.encode(pin),'PBKDF2',false,['deriveKey']).then(function(m){
+    return crypto.subtle.deriveKey({name:'PBKDF2',salt:salt,iterations:310000,hash:'SHA-256'},m,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])});
+}
+function seal(key,text){
+  var iv=crypto.getRandomValues(new Uint8Array(12));
+  return crypto.subtle.encrypt({name:'AES-GCM',iv:iv},key,enc.encode(text)).then(function(c){return{iv:b64(iv),data:b64(c)}});
+}
+function openBox(key,o){return crypto.subtle.decrypt({name:'AES-GCM',iv:un(o.iv)},key,un(o.data)).then(function(b){return dec.decode(b)})}
+function dataKey(){return crypto.subtle.importKey('raw',un(secret.key),'AES-GCM',false,['encrypt','decrypt'])}
+
+$('save').onclick=function(){
+  var t=$('tok').value.trim(),k=$('key').value.trim(),p=$('pin1').value;
+  if(!t||!k)return msg('أدخل المفتاحين');
+  if(p.length<6)return msg('الرمز 6 أرقام على الأقل');
+  try{if(un(k).length!==32)throw 0}catch(e){return msg('مفتاح التشفير غير صحيح، انسخه كاملاً')}
+  var salt=crypto.getRandomValues(new Uint8Array(16));
+  secret={token:t,key:k};
+  pinKey(p,salt).then(function(pk){return seal(pk,JSON.stringify(secret))}).then(function(o){
+    o.salt=b64(salt);store('hsa_secret',JSON.stringify(o));$('tok').value=$('key').value=$('pin1').value='';start();
+  });
+};
+$('unlock').onclick=function(){
+  var o=JSON.parse(store('hsa_secret'));
+  pinKey($('pin').value,un(o.salt)).then(function(pk){return openBox(pk,o)}).then(function(t){
+    secret=JSON.parse(t);$('pin').value='';start();
+  }).catch(function(){msg('الرمز غير صحيح')});
+};
+$('reset').onclick=function(){if(confirm('سيُمسح المفتاحان من هذا الجوال وتدخلهما من جديد. متابعة؟')){store('hsa_secret',null);msg('');show('setup')}};
+
+function gh(method,body){
+  return fetch(API+(method==='GET'?'?t='+Date.now():''),{method:method,cache:'no-store',
+    headers:{Authorization:'Bearer '+secret.token,Accept:'application/vnd.github+json'},
+    body:body?JSON.stringify(body):undefined});
+}
+function remote(){
+  return gh('GET').then(function(r){
+    if(r.status===404)return{sha:null,data:null};
+    if(r.status===401)throw new Error('مفتاح الرفع خطأ أو انتهت مدته');
+    if(!r.ok)throw new Error('تعذر الاتصال بـ GitHub ('+r.status+')');
+    return r.json().then(function(j){
+      return dataKey().then(function(k){return openBox(k,JSON.parse(dec.decode(un(j.content))))})
+        .then(function(t){return{sha:j.sha,data:JSON.parse(t)}},function(){throw new Error('مفتاح التشفير لا يطابق الملف المنشور')});
+    });
+  });
+}
+function saveDraft(){
+  dirty=true;
+  dataKey().then(function(k){return seal(k,JSON.stringify({data:data,sha:sha}))}).then(function(o){if(dirty)store('hsa_draft',JSON.stringify(o))});
+  render();msg('تعديلات لم تُنشر بعد');
+}
+function readDraft(){
+  var d=store('hsa_draft');if(!d)return Promise.resolve(null);
+  return dataKey().then(function(k){return openBox(k,JSON.parse(d))}).then(JSON.parse).catch(function(){return null});
+}
+function start(){
+  msg('جارٍ التحميل…');
+  readDraft().then(function(d){
+    if(d){data=d.data;sha=d.sha;dirty=true;show('app');render();msg('تعديلات لم تُنشر بعد');return}
+    return remote().then(function(r){
+      data=r.data||{updated:0,cities:['المحويت','صنعاء'],workers:[]};sha=r.sha;show('app');render();
+      msg(r.data?'':'لم يُنشر شيء بعد');
+    });
+  }).catch(function(e){show('lock');msg(e.message==='Failed to fetch'?'لا يوجد اتصال بالإنترنت':e.message)});
+}
+$('publish').onclick=function(){
+  var btn=this;btn.disabled=true;msg('جارٍ النشر…');
+  remote().then(function(r){
+    if(r.sha!==sha&&!confirm('الملف المنشور تغيّر من جهاز آخر. هل تستبدله بما عندك؟'))throw new Error('أُلغي النشر');
+    data.updated=Date.now();
+    return dataKey().then(function(k){return seal(k,JSON.stringify(data))}).then(function(o){
+      var body={message:'update',content:btoa(JSON.stringify(o))};
+      if(r.sha)body.sha=r.sha;
+      return gh('PUT',body);
+    });
+  }).then(function(r){
+    if(r.status===403||r.status===404)throw new Error('المفتاح لا يملك صلاحية الكتابة على المستودع');
+    if(!r.ok)throw new Error('فشل النشر ('+r.status+')');
+    return r.json().then(function(j){sha=j.content.sha;dirty=false;store('hsa_draft',null);msg('تم النشر ✅ يظهر للمستخدمين خلال دقائق')});
+  }).catch(function(e){msg(e.message==='Failed to fetch'?'لا يوجد اتصال بالإنترنت':e.message)})
+  .then(function(){btn.disabled=false});
+};
+
+function el(t,x){var e=document.createElement(t);if(x!=null)e.textContent=x;return e}
+function row(title,sub,actions){
+  var r=el('div');r.className='row';var d=el('div',title);if(sub)d.appendChild(el('small',sub));r.appendChild(d);
+  actions.forEach(function(a){var b=el('button',a[0]);b.type='button';if(a[2])b.className='d';b.onclick=a[1];r.appendChild(b)});
+  return r;
+}
+function fill(){editing=-1;['name','area','desc','phone'].forEach(function(i){$(i).value=''});$('formTitle').textContent='إضافة عامل';$('add').textContent='إضافة';$('cancel').hidden=true}
+function render(){
+  var sel=$('city'),keep=sel.value;sel.textContent='';
+  data.cities.forEach(function(c){sel.appendChild(el('option',c))});
+  if(data.cities.indexOf(keep)>=0)sel.value=keep;
+  var q=$('find').value.trim(),list=$('list');list.textContent='';
+  $('count').textContent='العمال ('+data.workers.length+')';
+  data.workers.forEach(function(w,i){
+    if(q&&(w.name+' '+w.phone).indexOf(q)<0)return;
+    list.appendChild(row(w.name,JOB[w.job]+' · '+w.city+(w.area?' · '+w.area:'')+' · '+w.phone,[
+      ['تعديل',function(){editing=i;['name','job','city','area','desc','phone'].forEach(function(k){$(k).value=w[k]||''});
+        $('formTitle').textContent='تعديل عامل';$('add').textContent='حفظ التعديل';$('cancel').hidden=false;window.scrollTo(0,0)}],
+      ['حذف',function(){if(confirm('حذف '+w.name+'؟')){data.workers.splice(i,1);fill();saveDraft()}},1]]));
+  });
+  var cs=$('cities');cs.textContent='';
+  data.cities.forEach(function(c,i){
+    cs.appendChild(row(c,'',[['حذف',function(){
+      if(data.workers.some(function(w){return w.city===c}))return msg('احذف أو انقل عمال '+c+' أولاً');
+      if(confirm('حذف '+c+'؟')){data.cities.splice(i,1);saveDraft()}},1]]));
+  });
+}
+$('add').onclick=function(){
+  var w={};['name','job','city','area','desc','phone'].forEach(function(k){w[k]=$(k).value.trim()});
+  w.phone=w.phone.replace(/[٠-٩]/g,function(d){return '٠١٢٣٤٥٦٧٨٩'.indexOf(d)}).replace(/[^0-9+]/g,'');
+  if(!w.name||!w.city)return msg('أدخل الاسم والمدينة');
+  if(w.phone.length<7)return msg('أدخل رقماً صحيحاً');
+  if(editing>=0)data.workers[editing]=w;else data.workers.push(w);
+  fill();saveDraft();
+};
+$('cancel').onclick=function(){fill()};
+$('find').oninput=render;
+$('addCity').onclick=function(){
+  var c=$('newCity').value.trim();if(!c)return;
+  if(data.cities.indexOf(c)>=0)return msg('المدينة موجودة');
+  data.cities.push(c);$('newCity').value='';saveDraft();
+};
+
+if(!window.crypto||!crypto.subtle){msg('افتح الصفحة من رابط https وليس من ملف');return}
+show(store('hsa_secret')?'lock':'setup');
+})();
+</script>
+</body>
+</html>
