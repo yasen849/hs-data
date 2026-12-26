@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src https://api.github.com">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src https://api.github.com https://script.google.com https://script.googleusercontent.com">
 <title>لوحة الإدارة</title>
 <style>
 body{margin:0;background:#f1f5f9;color:#1e293b;font-family:Tahoma,Arial,sans-serif;font-size:14px}
@@ -23,7 +23,9 @@ button.d{background:#fef2f2;color:#b91c1c}
 .row small{display:block;color:#64748b}
 .row button{padding:7px 10px;font-size:12px}
 #bar{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid #e2e8f0;padding:10px}
-#msg{min-height:20px;text-align:center;font-size:13px;color:#b45309;margin:6px 0}
+#msg{min-height:20px;text-align:center;font-size:13px;color:#b45309;margin:6px 0;position:sticky;top:0;background:#f1f5f9;padding:4px 0;z-index:2}
+#publish:disabled{background:#cbd5e1;color:#475569}
+button:disabled{opacity:.7}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -52,13 +54,19 @@ button.d{background:#fef2f2;color:#b91c1c}
   <label for="name">الاسم</label><input id="name" maxlength="40">
   <label for="job">المهنة</label><select id="job"><option value="wayt">وايت</option><option value="plumb">سباكة</option><option value="elec">كهربائي</option><option value="gyps">جبس</option></select>
   <label for="city">المدينة</label><select id="city"></select>
-  <label for="area">الحي (اختياري)</label><input id="area" maxlength="40">
+  <label for="uzla">العزلة (اختياري)</label><input id="uzla" maxlength="30" list="uzlas" autocomplete="off"><datalist id="uzlas"></datalist>
+  <label for="area">الحي / القرية (اختياري)</label><input id="area" maxlength="40">
   <label for="desc">العمل / نبذة</label><input id="desc" maxlength="90">
   <label for="phone">رقم التواصل</label><input id="phone" type="tel" dir="ltr" maxlength="18">
   <button class="p full" id="add">إضافة</button>
   <button class="full" id="cancel" hidden>إلغاء التعديل</button>
  </section>
  <section><h2 id="count">العمال</h2><input id="find" type="search" placeholder="بحث بالاسم أو الرقم"><div id="list"></div></section>
+ <section><h2>التقييمات الجديدة</h2><div id="pending"></div><button class="full" id="loadRatings">جلب التقييمات</button>
+  <details><summary style="padding:10px 0 4px;color:#64748b">إعداد التقييم عبر Google</summary>
+  <label for="rateUrl">رابط السكربت</label><input id="rateUrl" dir="ltr" autocomplete="off">
+  <label for="rateSecret">كلمة سر السكربت</label><input id="rateSecret" type="password" dir="ltr" autocomplete="off">
+  <button class="full" id="saveRate">حفظ الإعداد</button></details></section>
  <section><h2>المدن</h2><div id="cities"></div>
   <label for="newCity">مدينة جديدة</label><input id="newCity" maxlength="30"><button class="full" id="addCity">إضافة المدينة</button></section>
 </div>
@@ -70,7 +78,7 @@ button.d{background:#fef2f2;color:#b91c1c}
 var API='https://api.github.com/repos/yasen849/hs-data/contents/d.bin';
 var JOB={wayt:'وايت',plumb:'سباكة',elec:'كهربائي',gyps:'جبس'};
 var $=function(id){return document.getElementById(id)};
-var secret=null,data=null,sha=null,dirty=false,editing=-1;
+var secret=null,data=null,sha=null,base='',editing=-1,lockKey=null,salt=null,pending=[],busy=false;
 var enc=new TextEncoder(),dec=new TextDecoder();
 function msg(t){$('msg').textContent=t||''}
 function b64(u){var s='';u=new Uint8Array(u);for(var i=0;i<u.length;i++)s+=String.fromCharCode(u[i]);return btoa(s)}
@@ -94,15 +102,17 @@ $('save').onclick=function(){
   if(!t||!k)return msg('أدخل المفتاحين');
   if(p.length<6)return msg('الرمز 6 أرقام على الأقل');
   try{if(un(k).length!==32)throw 0}catch(e){return msg('مفتاح التشفير غير صحيح، انسخه كاملاً')}
-  var salt=crypto.getRandomValues(new Uint8Array(16));
+  salt=crypto.getRandomValues(new Uint8Array(16));
   secret={token:t,key:k};
-  pinKey(p,salt).then(function(pk){return seal(pk,JSON.stringify(secret))}).then(function(o){
-    o.salt=b64(salt);store('hsa_secret',JSON.stringify(o));$('tok').value=$('key').value=$('pin1').value='';start();
+  pinKey(p,salt).then(function(pk){lockKey=pk;return saveSecret()}).then(function(){
+    $('tok').value=$('key').value=$('pin1').value='';start();
   });
 };
+function saveSecret(){return seal(lockKey,JSON.stringify(secret)).then(function(o){o.salt=b64(salt);store('hsa_secret',JSON.stringify(o))})}
 $('unlock').onclick=function(){
   var o=JSON.parse(store('hsa_secret'));
-  pinKey($('pin').value,un(o.salt)).then(function(pk){return openBox(pk,o)}).then(function(t){
+  salt=un(o.salt);
+  pinKey($('pin').value,salt).then(function(pk){lockKey=pk;return openBox(pk,o)}).then(function(t){
     secret=JSON.parse(t);$('pin').value='';start();
   }).catch(function(){msg('الرمز غير صحيح')});
 };
@@ -124,10 +134,20 @@ function remote(){
     });
   });
 }
+/* «تعديلات» = فرق فعلي عن المنشور، فإذا تراجعت عن التغيير لا يبقى شيء للنشر */
+function snap(d){var c=JSON.parse(JSON.stringify(d));delete c.updated;return JSON.stringify(c)}
+function isDirty(){return !!data&&snap(data)!==base}
+function prepare(d){d.workers.forEach(function(w){if(!w.id)w.id=String(w.phone).replace(/[^0-9]/g,'')+'|'+w.job});return d}
+function status(){
+  var d=isDirty(),b=$('publish');b.disabled=busy||!d;
+  b.textContent=busy?'جارٍ النشر…':d?'نشر للمستخدمين':'لا توجد تعديلات';
+}
 function saveDraft(){
-  dirty=true;
-  dataKey().then(function(k){return seal(k,JSON.stringify({data:data,sha:sha}))}).then(function(o){if(dirty)store('hsa_draft',JSON.stringify(o))});
-  render();msg('تعديلات لم تُنشر بعد');
+  render();
+  if(!isDirty()){store('hsa_draft',null);msg('');return}
+  msg('تعديلات لم تُنشر بعد');
+  var copy=JSON.stringify({data:data,sha:sha,base:base});
+  dataKey().then(function(k){return seal(k,copy)}).then(function(o){if(isDirty())store('hsa_draft',JSON.stringify(o))});
 }
 function readDraft(){
   var d=store('hsa_draft');if(!d)return Promise.resolve(null);
@@ -135,20 +155,24 @@ function readDraft(){
 }
 function start(){
   msg('جارٍ التحميل…');
+  $('rateSecret').value=secret.rateSecret||'';
   readDraft().then(function(d){
-    if(d){data=d.data;sha=d.sha;dirty=true;show('app');render();msg('تعديلات لم تُنشر بعد');return}
+    if(d){data=prepare(d.data);sha=d.sha;base=d.base||'';show('app');$('rateUrl').value=data.rateUrl||'';render();msg(isDirty()?'تعديلات لم تُنشر بعد':'');return}
     return remote().then(function(r){
-      data=r.data||{updated:0,cities:['المحويت','صنعاء'],workers:[]};sha=r.sha;show('app');render();
-      msg(r.data?'':'لم يُنشر شيء بعد');
+      data=prepare(r.data||{updated:0,cities:['المحويت','صنعاء'],workers:[]});sha=r.sha;base=r.data?snap(data):'';
+      show('app');$('rateUrl').value=data.rateUrl||'';render();msg(r.data?'':'لم يُنشر شيء بعد');
     });
   }).catch(function(e){show('lock');msg(e.message==='Failed to fetch'?'لا يوجد اتصال بالإنترنت':e.message)});
 }
 $('publish').onclick=function(){
-  var btn=this;btn.disabled=true;msg('جارٍ النشر…');
+  if(busy||!isDirty())return msg('لا توجد تعديلات');
+  busy=true;status();msg('جارٍ النشر…');
+  var sent=null;
   remote().then(function(r){
     if(r.sha!==sha&&!confirm('الملف المنشور تغيّر من جهاز آخر. هل تستبدله بما عندك؟'))throw new Error('أُلغي النشر');
-    data.updated=Date.now();
-    return dataKey().then(function(k){return seal(k,JSON.stringify(data))}).then(function(o){
+    data.updated=Date.now();sent=snap(data);
+    var text=JSON.stringify(data);
+    return dataKey().then(function(k){return seal(k,text)}).then(function(o){
       var body={message:'update',content:btoa(JSON.stringify(o))};
       if(r.sha)body.sha=r.sha;
       return gh('PUT',body);
@@ -156,10 +180,42 @@ $('publish').onclick=function(){
   }).then(function(r){
     if(r.status===403||r.status===404)throw new Error('المفتاح لا يملك صلاحية الكتابة على المستودع');
     if(!r.ok)throw new Error('فشل النشر ('+r.status+')');
-    return r.json().then(function(j){sha=j.content.sha;dirty=false;store('hsa_draft',null);msg('تم النشر ✅ يظهر للمستخدمين خلال دقائق')});
+    return r.json().then(function(j){sha=j.content.sha;base=sent;store('hsa_draft',null);msg('تم النشر ✅ يظهر للمستخدمين خلال دقائق')});
   }).catch(function(e){msg(e.message==='Failed to fetch'?'لا يوجد اتصال بالإنترنت':e.message)})
-  .then(function(){btn.disabled=false});
+  .then(function(){busy=false;status()});
 };
+
+$('saveRate').onclick=function(){
+  var u=$('rateUrl').value.trim();
+  if(u&&u.indexOf('https://script.google.com/')!==0)return msg('الرابط يجب أن يبدأ بـ https://script.google.com/');
+  secret.rateSecret=$('rateSecret').value.trim();saveSecret();
+  if(u)data.rateUrl=u;else delete data.rateUrl;
+  saveDraft();if(!isDirty())msg('تم حفظ الإعداد');
+};
+$('loadRatings').onclick=function(){
+  var b=this;
+  if(!data.rateUrl||!secret.rateSecret)return msg('أكمل «إعداد التقييم عبر Google» أولاً');
+  b.disabled=true;msg('جارٍ جلب التقييمات…');
+  fetch(data.rateUrl+'?s='+encodeURIComponent(secret.rateSecret)).then(function(r){return r.json()}).then(function(r){
+    if(!r.ok)throw new Error('كلمة سر السكربت غير صحيحة');
+    pending=r.rows;renderPending();msg($('pending').childElementCount?'':'لا توجد تقييمات جديدة');
+  }).catch(function(e){msg(e.message.indexOf('كلمة')===0?e.message:'تعذر جلب التقييمات، تأكد من الرابط والإنترنت')})
+  .then(function(){b.disabled=false});
+};
+/* لكل عامل: الأحدث من كل جهاز، بعد آخر تقييم تمت مراجعته */
+function renderPending(){
+  var box=$('pending');box.textContent='';
+  data.workers.forEach(function(w){
+    var byDev={},last=w.seen||0;
+    pending.forEach(function(p){if(p.w===w.id&&p.t>(w.seen||0)){byDev[p.dev]=p.stars;if(p.t>last)last=p.t}});
+    var list=Object.keys(byDev).map(function(k){return byDev[k]});
+    if(!list.length)return;
+    var total=list.reduce(function(a,b){return a+b},0);
+    box.appendChild(row(w.name,list.length+' تقييم جديد · متوسطها '+(total/list.length).toFixed(1),[
+      ['اعتماد',function(){w.sum=(w.sum||0)+total;w.count=(w.count||0)+list.length;w.seen=last;saveDraft()}],
+      ['رفض',function(){if(confirm('رفض هذه التقييمات؟')){w.seen=last;saveDraft()}},1]]));
+  });
+}
 
 function el(t,x){var e=document.createElement(t);if(x!=null)e.textContent=x;return e}
 function row(title,sub,actions){
@@ -167,7 +223,7 @@ function row(title,sub,actions){
   actions.forEach(function(a){var b=el('button',a[0]);b.type='button';if(a[2])b.className='d';b.onclick=a[1];r.appendChild(b)});
   return r;
 }
-function fill(){editing=-1;['name','area','desc','phone'].forEach(function(i){$(i).value=''});$('formTitle').textContent='إضافة عامل';$('add').textContent='إضافة';$('cancel').hidden=true}
+function fill(){editing=-1;['name','uzla','area','desc','phone'].forEach(function(i){$(i).value=''});$('formTitle').textContent='إضافة عامل';$('add').textContent='إضافة';$('cancel').hidden=true}
 function render(){
   var sel=$('city'),keep=sel.value;sel.textContent='';
   data.cities.forEach(function(c){sel.appendChild(el('option',c))});
@@ -176,11 +232,15 @@ function render(){
   $('count').textContent='العمال ('+data.workers.length+')';
   data.workers.forEach(function(w,i){
     if(q&&(w.name+' '+w.phone).indexOf(q)<0)return;
-    list.appendChild(row(w.name,JOB[w.job]+' · '+w.city+(w.area?' · '+w.area:'')+' · '+w.phone,[
-      ['تعديل',function(){editing=i;['name','job','city','area','desc','phone'].forEach(function(k){$(k).value=w[k]||''});
+    var stars=w.count?' · ★ '+(w.sum/w.count).toFixed(1)+' ('+w.count+')':'';
+    list.appendChild(row(w.name,[JOB[w.job],w.city,w.uzla,w.area,w.phone].filter(Boolean).join(' · ')+stars,[
+      ['تعديل',function(){editing=i;['name','job','city','uzla','area','desc','phone'].forEach(function(k){$(k).value=w[k]||''});
         $('formTitle').textContent='تعديل عامل';$('add').textContent='حفظ التعديل';$('cancel').hidden=false;window.scrollTo(0,0)}],
       ['حذف',function(){if(confirm('حذف '+w.name+'؟')){data.workers.splice(i,1);fill();saveDraft()}},1]]));
   });
+  var seen={},dl=$('uzlas');dl.textContent='';
+  data.workers.forEach(function(w){if(w.uzla&&!seen[w.uzla]){seen[w.uzla]=1;var o=el('option');o.value=w.uzla;dl.appendChild(o)}});
+  renderPending();status();
   var cs=$('cities');cs.textContent='';
   data.cities.forEach(function(c,i){
     cs.appendChild(row(c,'',[['حذف',function(){
@@ -189,10 +249,12 @@ function render(){
   });
 }
 $('add').onclick=function(){
-  var w={};['name','job','city','area','desc','phone'].forEach(function(k){w[k]=$(k).value.trim()});
+  var w=editing>=0?JSON.parse(JSON.stringify(data.workers[editing])):{};
+  ['name','job','city','uzla','area','desc','phone'].forEach(function(k){var v=$(k).value.trim();if(v||k!=='uzla')w[k]=v;else delete w[k]});
   w.phone=w.phone.replace(/[٠-٩]/g,function(d){return '٠١٢٣٤٥٦٧٨٩'.indexOf(d)}).replace(/[^0-9+]/g,'');
   if(!w.name||!w.city)return msg('أدخل الاسم والمدينة');
   if(w.phone.length<7)return msg('أدخل رقماً صحيحاً');
+  if(!w.id)w.id=Date.now().toString(36)+Math.random().toString(36).slice(2,6);
   if(editing>=0)data.workers[editing]=w;else data.workers.push(w);
   fill();saveDraft();
 };
