@@ -22,6 +22,9 @@ button.d{background:#fef2f2;color:#b91c1c}
 .row div{flex:1;min-width:0;overflow-wrap:anywhere;line-height:1.6}
 .row small{display:block;color:#64748b}
 .row button{padding:7px 10px;font-size:12px}
+#citiesBox>summary{font-weight:700;font-size:15px;padding:6px 0;cursor:pointer}
+#cities details{border-bottom:1px solid #eef2f7}#cities summary{padding:12px 4px;cursor:pointer}
+#cities .in{padding:0 14px 12px}#cities .add{display:flex;gap:8px;margin-top:8px}#cities .add button{flex:none}
 #bar{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid #e2e8f0;padding:10px}
 #msg{min-height:20px;text-align:center;font-size:13px;color:#b45309;margin:6px 0;position:sticky;top:0;background:#f1f5f9;padding:4px 0;z-index:2}
 #publish:disabled{background:#cbd5e1;color:#475569}
@@ -53,8 +56,8 @@ button:disabled{opacity:.7}
   <h2 id="formTitle">إضافة عامل</h2>
   <label for="name">الاسم</label><input id="name" maxlength="40">
   <label for="job">المهنة</label><select id="job"><option value="wayt">وايت</option><option value="plumb">سباكة</option><option value="elec">كهربائي</option><option value="gyps">جبس</option></select>
-  <label for="city">المدينة</label><select id="city"></select>
-  <label for="uzla">العزلة (اختياري)</label><input id="uzla" maxlength="30" list="uzlas" autocomplete="off"><datalist id="uzlas"></datalist>
+  <label for="city">المحافظة</label><select id="city"></select>
+  <label for="uzla">المنطقة (اختياري)</label><select id="uzla"></select>
   <label for="area">الحي / القرية (اختياري)</label><input id="area" maxlength="40">
   <label for="desc">العمل / نبذة</label><input id="desc" maxlength="90">
   <label for="phone">رقم التواصل</label><input id="phone" type="tel" dir="ltr" maxlength="18">
@@ -67,8 +70,8 @@ button:disabled{opacity:.7}
   <label for="rateUrl">رابط السكربت</label><input id="rateUrl" dir="ltr" autocomplete="off">
   <label for="rateSecret">كلمة سر السكربت</label><input id="rateSecret" type="password" dir="ltr" autocomplete="off">
   <button class="full" id="saveRate">حفظ الإعداد</button></details></section>
- <section><h2>المدن</h2><div id="cities"></div>
-  <label for="newCity">مدينة جديدة</label><input id="newCity" maxlength="30"><button class="full" id="addCity">إضافة المدينة</button></section>
+ <section><details id="citiesBox"><summary>المحافظات والمناطق</summary><div id="cities"></div>
+  <label for="newCity">محافظة جديدة</label><input id="newCity" maxlength="30"><button class="full" id="addCity">إضافة المحافظة</button></details></section>
 </div>
 </main>
 <div id="bar" hidden><button class="p" id="publish" style="width:100%">نشر للمستخدمين</button></div>
@@ -78,7 +81,7 @@ button:disabled{opacity:.7}
 var API='https://api.github.com/repos/yasen849/hs-data/contents/d.bin';
 var JOB={wayt:'وايت',plumb:'سباكة',elec:'كهربائي',gyps:'جبس'};
 var $=function(id){return document.getElementById(id)};
-var secret=null,data=null,sha=null,base='',editing=-1,lockKey=null,salt=null,pending=[],busy=false;
+var secret=null,data=null,sha=null,base='',editing=-1,lockKey=null,salt=null,pending=[],busy=false,openCity={};
 var enc=new TextEncoder(),dec=new TextDecoder();
 function msg(t){$('msg').textContent=t||''}
 function b64(u){var s='';u=new Uint8Array(u);for(var i=0;i<u.length;i++)s+=String.fromCharCode(u[i]);return btoa(s)}
@@ -235,19 +238,52 @@ function render(){
     var stars=w.count?' · ★ '+(w.sum/w.count).toFixed(1)+' ('+w.count+')':'';
     list.appendChild(row(w.name,[JOB[w.job],w.city,w.uzla,w.area,w.phone].filter(Boolean).join(' · ')+stars,[
       ['تعديل',function(){editing=i;['name','job','city','uzla','area','desc','phone'].forEach(function(k){$(k).value=w[k]||''});
-        $('formTitle').textContent='تعديل عامل';$('add').textContent='حفظ التعديل';$('cancel').hidden=false;window.scrollTo(0,0)}],
+        fillAreas(w.uzla||'');$('formTitle').textContent='تعديل عامل';$('add').textContent='حفظ التعديل';$('cancel').hidden=false;window.scrollTo(0,0)}],
       ['حذف',function(){if(confirm('حذف '+w.name+'؟')){data.workers.splice(i,1);fill();saveDraft()}},1]]));
   });
-  var seen={},dl=$('uzlas');dl.textContent='';
-  data.workers.forEach(function(w){if(w.uzla&&!seen[w.uzla]){seen[w.uzla]=1;var o=el('option');o.value=w.uzla;dl.appendChild(o)}});
-  renderPending();status();
+  fillAreas();renderPending();status();
   var cs=$('cities');cs.textContent='';
   data.cities.forEach(function(c,i){
-    cs.appendChild(row(c,'',[['حذف',function(){
+    var box=el('details'),head=el('summary'),inner=el('div'),areas=areasOf(c);
+    head.textContent=c+(areas.length?' ('+areas.length+')':'');inner.className='in';
+    box.open=!!openCity[c];box.ontoggle=function(){openCity[c]=box.open};
+    areas.forEach(function(u){
+      inner.appendChild(row(u,'',[['حذف',function(){
+        if(data.workers.some(function(w){return w.city===c&&w.uzla===u}))return msg('انقل عمال '+u+' أولاً');
+        if(confirm('حذف '+u+'؟')){setAreas(c,((data.areas||{})[c]||[]).filter(function(a){return a!==u}));saveDraft()}},1]]));
+    });
+    var add=el('div'),input=el('input'),ok=el('button','إضافة');add.className='add';ok.type='button';
+    input.placeholder='منطقة جديدة';input.maxLength=30;input.setAttribute('aria-label','منطقة جديدة في '+c);
+    ok.onclick=function(){
+      var u=input.value.trim();if(!u)return;
+      if(areasOf(c).indexOf(u)>=0)return msg('موجودة من قبل');
+      openCity[c]=true;setAreas(c,((data.areas||{})[c]||[]).concat(u));saveDraft();
+    };
+    add.appendChild(input);add.appendChild(ok);inner.appendChild(add);
+    var del=el('button','حذف المحافظة');del.type='button';del.className='d full';
+    del.onclick=function(){
       if(data.workers.some(function(w){return w.city===c}))return msg('احذف أو انقل عمال '+c+' أولاً');
-      if(confirm('حذف '+c+'؟')){data.cities.splice(i,1);saveDraft()}},1]]));
+      if(confirm('حذف '+c+'؟')){data.cities.splice(i,1);setAreas(c,[]);saveDraft()}
+    };
+    inner.appendChild(del);box.appendChild(head);box.appendChild(inner);cs.appendChild(box);
   });
 }
+function areasOf(c){
+  var out=((data.areas||{})[c]||[]).slice();
+  data.workers.forEach(function(w){if(w.city===c&&w.uzla&&out.indexOf(w.uzla)<0)out.push(w.uzla)});
+  return out;
+}
+function setAreas(c,list){
+  var a=data.areas||{};if(list.length)a[c]=list;else delete a[c];
+  if(Object.keys(a).length)data.areas=a;else delete data.areas;
+}
+function fillAreas(value){
+  var sel=$('uzla'),keep=value===undefined?sel.value:value;sel.textContent='';
+  var none=el('option','بدون');none.value='';sel.appendChild(none);
+  areasOf($('city').value).forEach(function(u){sel.appendChild(el('option',u))});
+  sel.value=keep;if(sel.selectedIndex<0)sel.value='';
+}
+$('city').onchange=function(){fillAreas('')};
 $('add').onclick=function(){
   var w=editing>=0?JSON.parse(JSON.stringify(data.workers[editing])):{};
   ['name','job','city','uzla','area','desc','phone'].forEach(function(k){var v=$(k).value.trim();if(v||k!=='uzla')w[k]=v;else delete w[k]});
