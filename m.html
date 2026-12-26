@@ -22,7 +22,7 @@ button.d{background:#fef2f2;color:#b91c1c}
 .row div{flex:1;min-width:0;overflow-wrap:anywhere;line-height:1.6}
 .row small{display:block;color:#64748b}
 .row button{padding:7px 10px;font-size:12px}
-#citiesBox>summary{font-weight:700;font-size:15px;padding:6px 0;cursor:pointer}
+#citiesBox>summary,#workersBox>summary{font-weight:700;font-size:15px;padding:6px 0;cursor:pointer}
 #cities details{border-bottom:1px solid #eef2f7}#cities summary{padding:12px 4px;cursor:pointer}
 #cities .in{padding:0 14px 12px}#cities .add{display:flex;gap:8px;margin-top:8px}#cities .add button{flex:none}
 #bar{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid #e2e8f0;padding:10px}
@@ -64,7 +64,8 @@ button:disabled{opacity:.7}
   <button class="p full" id="add">إضافة</button>
   <button class="full" id="cancel" hidden>إلغاء التعديل</button>
  </section>
- <section><h2 id="count">العمال</h2><input id="find" type="search" placeholder="بحث بالاسم أو الرقم"><div id="list"></div></section>
+ <section><input id="find" type="search" placeholder="بحث بالاسم أو الرقم أو المهنة أو المنطقة" aria-label="بحث في العمال">
+  <details id="workersBox"><summary id="count">العمال</summary><div id="list"></div></details></section>
  <section><h2>التقييمات الجديدة</h2><div id="pending"></div><button class="full" id="loadRatings">جلب التقييمات</button>
   <details><summary style="padding:10px 0 4px;color:#64748b">إعداد التقييم عبر Google</summary>
   <label for="rateUrl">رابط السكربت</label><input id="rateUrl" dir="ltr" autocomplete="off">
@@ -227,20 +228,23 @@ function row(title,sub,actions){
   return r;
 }
 function fill(){editing=-1;['name','uzla','area','desc','phone'].forEach(function(i){$(i).value=''});$('formTitle').textContent='إضافة عامل';$('add').textContent='إضافة';$('cancel').hidden=true}
+/* توحيد الحروف والأرقام ليطابق البحث «احمد» و«أحمد» */
+function norm(t){return String(t||'').toLowerCase().replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/[٠-٩]/g,function(d){return String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))})}
 function render(){
   var sel=$('city'),keep=sel.value;sel.textContent='';
   data.cities.forEach(function(c){sel.appendChild(el('option',c))});
   if(data.cities.indexOf(keep)>=0)sel.value=keep;
-  var q=$('find').value.trim(),list=$('list');list.textContent='';
+  var q=norm($('find').value).trim(),list=$('list');list.textContent='';
   $('count').textContent='العمال ('+data.workers.length+')';
   data.workers.forEach(function(w,i){
-    if(q&&(w.name+' '+w.phone).indexOf(q)<0)return;
+    if(q&&norm([w.name,w.phone,JOB[w.job],w.city,w.uzla,w.area,w.desc].join(' ')).indexOf(q)<0)return;
     var stars=w.count?' · ★ '+(w.sum/w.count).toFixed(1)+' ('+w.count+')':'';
     list.appendChild(row(w.name,[JOB[w.job],w.city,w.uzla,w.area,w.phone].filter(Boolean).join(' · ')+stars,[
       ['تعديل',function(){editing=i;['name','job','city','uzla','area','desc','phone'].forEach(function(k){$(k).value=w[k]||''});
         fillAreas(w.uzla||'');$('formTitle').textContent='تعديل عامل';$('add').textContent='حفظ التعديل';$('cancel').hidden=false;window.scrollTo(0,0)}],
       ['حذف',function(){if(confirm('حذف '+w.name+'؟')){data.workers.splice(i,1);fill();saveDraft()}},1]]));
   });
+  if(q&&!list.childElementCount)list.appendChild(row('لا توجد نتائج','',[]));
   fillAreas();renderPending();status();
   var cs=$('cities');cs.textContent='';
   data.cities.forEach(function(c,i){
@@ -295,7 +299,7 @@ $('add').onclick=function(){
   fill();saveDraft();
 };
 $('cancel').onclick=function(){fill()};
-$('find').oninput=render;
+$('find').oninput=function(){if(!data)return;if(this.value.trim())$('workersBox').open=true;render()};
 $('addCity').onclick=function(){
   var c=$('newCity').value.trim();if(!c)return;
   if(data.cities.indexOf(c)>=0)return msg('المدينة موجودة');
